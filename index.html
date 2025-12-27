@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DarkSide Custom Speedtest</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+
+    <style>
+        /* Базовые стили без лишнего мусора */
+        body {
+            background-color: #121212;
+            color: #ffffff;
+            font-family: 'VT323', monospace;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        header {
+            text-align: center;
+            padding: 20px 0;
+            border-bottom: 1px solid #333;
+            margin-bottom: 30px;
+        }
+
+        header h1 {
+            font-size: 3rem;
+            margin: 0;
+            letter-spacing: 2px;
+            color: #00f2fe;
+        }
+
+        /* Сетка блоков */
+        .dashboard {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+
+        .card {
+            background: #1e1e1e;
+            border: 1px solid #333;
+            padding: 20px;
+            border-radius: 4px;
+        }
+
+        /* Карта */
+        #map {
+            height: 300px;
+            width: 100%;
+            background: #000;
+            margin-bottom: 20px;
+            border: 1px solid #333;
+        }
+
+        /* Показатели скорости */
+        .speed-box {
+            text-align: center;
+            padding: 20px 0;
+        }
+
+        .speed-number {
+            font-size: 5rem;
+            line-height: 1;
+            color: #fff;
+            margin: 10px 0;
+        }
+
+        .unit {
+            font-size: 1.5rem;
+            color: #888;
+        }
+
+        /* Кнопка */
+        .btn-main {
+            background: #00f2fe;
+            color: #000;
+            border: none;
+            padding: 15px 20px;
+            font-family: 'VT323', monospace;
+            font-size: 1.8rem;
+            width: 100%;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: opacity 0.2s;
+        }
+
+        .btn-main:hover { opacity: 0.8; }
+        .btn-main:disabled { background: #444; color: #777; cursor: not-allowed; }
+
+        /* Прогресс-бар */
+        .progress-bg {
+            height: 4px;
+            background: #333;
+            margin: 20px 0;
+        }
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: #00f2fe;
+            transition: width 0.1s;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.5rem;
+            margin-top: 10px;
+            color: #888;
+        }
+        .info-row span { color: #fff; }
+
+        footer {
+            text-align: center;
+            padding: 40px;
+            margin-top: auto;
+            border-top: 1px solid #333;
+            font-size: 1.2rem;
+            color: #666;
+        }
+
+        footer a {
+            color: #00f2fe;
+            text-decoration: none;
+        }
+
+        /* Исправляем попапы карты */
+        .leaflet-container { font-family: 'VT323', monospace !important; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>DARK SIDE CUSTOM SPEEDTEST</h1>
+    </header>
+
+    <div class="card" style="padding: 10px;">
+        <div id="map"></div>
+        <div id="target-name" style="text-align: center; font-size: 1.2rem; color: #00f2fe;">
+            ВЫБЕРИТЕ СЕРВЕР НА КАРТЕ
+        </div>
+    </div>
+
+    <div class="dashboard">
+        <div class="card">
+            <div class="speed-box">
+                <div class="speed-number" id="speed-out">0.0</div>
+                <div class="unit">MBPS DOWNLOAD</div>
+            </div>
+            
+            <div class="progress-bg">
+                <div class="progress-bar" id="p-fill"></div>
+            </div>
+
+            <button class="btn-main" id="start-btn" onclick="startTest()" disabled>ЗАПУСТИТЬ ТЕСТ</button>
+
+            <div class="info-row">
+                <div>PING: <span id="ping-out">--</span> MS</div>
+                <div>STATUS: <span id="status-out">IDLE</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <canvas id="speedChart" style="max-height: 250px;"></canvas>
+        </div>
+    </div>
+</div>
+
+<footer>
+    CREATED BY: <a href="https://t.me/eucerinn" target="_blank">@EUCERINN</a> | DARKSIDE CUSTOMS
+</footer>
+
+<script>
+// Настройки серверов (РФ + Мир)
+const nodes = [
+    { name: "RU_MOSCOW", lat: 55.75, lon: 37.61, url: "https://speedtest.serverius.net/garbage.php" },
+    { name: "RU_SIBIR", lat: 55.00, lon: 82.93, url: "https://speedtest.is74.ru/backend/garbage.php" },
+    { name: "EU_GERMANY", lat: 50.11, lon: 8.68, url: "https://speedtest.serverius.net/garbage.php" },
+    { name: "US_EAST", lat: 40.71, lon: -74.00, url: "https://nyc.speedtest.clouvider.net/backend/garbage.php" }
+];
+
+let selectedUrl = "";
+let chart;
+
+// Инициализация карты
+const map = L.map('map', { zoomControl: true }).setView([55, 37], 3);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+// Метки серверов
+nodes.forEach(n => {
+    const marker = L.marker([n.lat, n.lon]).addTo(map);
+    marker.bindPopup(`
+        <b style="color:#000">${n.name}</b><br>
+        <button onclick="setTarget('${n.url}', '${n.name}')" style="margin-top:5px; cursor:pointer;">ВЫБРАТЬ</button>
+    `);
+});
+
+function setTarget(url, name) {
+    selectedUrl = url;
+    document.getElementById('target-name').innerText = "ЦЕЛЬ: " + name;
+    document.getElementById('start-btn').disabled = false;
+    map.closePopup();
+}
+
+// Тест скорости
+async function startTest() {
+    const btn = document.getElementById('start-btn');
+    const speedOut = document.getElementById('speed-out');
+    const pFill = document.getElementById('p-fill');
+    const statusOut = document.getElementById('status-out');
+
+    btn.disabled = true;
+    statusOut.innerText = "RUNNING";
+    
+    // Пинг
+    const pStart = performance.now();
+    try {
+        await fetch(selectedUrl + "?t=" + Math.random(), { mode: 'no-cors' });
+        document.getElementById('ping-out').innerText = Math.floor(performance.now() - pStart);
+    } catch(e) {}
+
+    // Скачивание
+    const duration = 6000;
+    const startTime = performance.now();
+    let loaded = 0;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), duration);
+
+    try {
+        const response = await fetch(selectedUrl + "?ckSize=50", { signal: controller.signal });
+        const reader = response.body.getReader();
+        while(true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            loaded += value.length;
+            const elapsed = (performance.now() - startTime) / 1000;
+            const mbps = ((loaded * 8) / (elapsed * 1024 * 1024)).toFixed(1);
+            speedOut.innerText = mbps;
+            pFill.style.width = (elapsed / (duration/1000) * 100) + "%";
+            updateChart(mbps);
+        }
+    } catch(e) {}
+
+    statusOut.innerText = "FINISHED";
+    btn.disabled = false;
+}
+
+// График
+const ctx = document.getElementById('speedChart').getContext('2d');
+chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+        labels: Array(25).fill(''),
+        datasets: [{
+            data: Array(25).fill(0),
+            borderColor: '#00f2fe',
+            borderWidth: 2,
+            pointRadius: 0,
+            tension: 0.1,
+            fill: false
+        }]
+    },
+    options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: { 
+            y: { beginAtZero: true, grid: { color: '#333' }, ticks: { color: '#666', font: { family: 'VT323' } } },
+            x: { display: false }
+        },
+        plugins: { legend: { display: false } }
+    }
+});
+
+function updateChart(val) {
+    chart.data.datasets[0].data.push(val);
+    chart.data.datasets[0].data.shift();
+    chart.update('none');
+}
+</script>
+</body>
+</html>
